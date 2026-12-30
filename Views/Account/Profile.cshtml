@@ -1,4 +1,4 @@
-﻿@model Take_Leave.Models.ApplicationUser
+@model Take_Leave.Models.ApplicationUser
 @{
     ViewData["Title"] = User.IsInRole("Admin") ? "My Profile - Admin" : "My Profile";
 }
@@ -51,7 +51,6 @@
             <div class="card-body">
                 <form asp-controller="Account" asp-action="UpdateProfile" method="post" id="profileForm">
                     <input type="hidden" asp-for="Id" />
-                    <input type="hidden" id="originalRole" value="@Model.UserRole" />
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Full Name</label>
@@ -85,7 +84,8 @@
                             <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">
                                 Role <i class="fas fa-exclamation-triangle ms-1" style="color:#d4a017; font-size:11px;" title="Changing your own role takes effect immediately"></i>
                             </label>
-                            <select asp-for="UserRole" asp-items="Html.GetEnumSelectList<Take_Leave.Models.UserRole>()" class="form-select" id="roleSelect"></select>
+                            <input value="@Model.UserRole" class="form-control" readonly />
+                            <div class="form-text">Roles are assigned by an administrator.</div>
                         </div>
                     </div>
 
@@ -148,16 +148,6 @@
                 icon.classList.toggle('fa-eye', showing);
                 icon.classList.toggle('fa-eye-slash', !showing);
             });
-        });
-
-        // Confirm before submitting a self role-change
-        document.getElementById('profileForm').addEventListener('submit', function(e) {
-            var original = document.getElementById('originalRole').value;
-            var chosen = document.getElementById('roleSelect').value;
-            if (original !== chosen) {
-                var ok = confirm('You are about to change your own role from "' + original + '" to "' + chosen + '". This takes effect immediately. Continue?');
-                if (!ok) e.preventDefault();
-            }
         });
     </script>
 }

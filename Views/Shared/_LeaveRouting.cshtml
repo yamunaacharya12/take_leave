@@ -1,0 +1,89 @@
+@model Take_Leave.Models.ViewModels.LeaveRouteInfo
+
+@* "Send application to": shows exactly who will receive this leave application. *@
+<div class="route-box">
+    <div class="route-title"><i class="fas fa-paper-plane"></i> Send application to</div>
+
+    @if (!Model.Departments.Any())
+    {
+        <div class="alert alert-warning mb-0">No active department exists yet, so a leave application cannot be routed. Please contact the administrator.</div>
+    }
+    else
+    {
+        <div class="row g-3 align-items-start">
+            <div class="col-md-5">
+                <label class="form-label route-label" for="targetDepartment">Department / Faculty</label>
+                <select name="TargetDepartmentId" id="targetDepartment" class="form-select" required>
+                    @if (Model.SelectedDepartmentId == null)
+                    {
+                        <option value="">Select a department</option>
+                    }
+                    @foreach (var d in Model.Departments)
+                    {
+                        <option value="@d.Id" data-head="@d.HeadName" selected="@(d.Id == Model.SelectedDepartmentId)">
+                            @(d.Name + (d.Id == Model.OwnDepartmentId ? " (my department)" : ""))
+                        </option>
+                    }
+                </select>
+                <div class="form-text">The head of this department reviews your application.</div>
+            </div>
+
+            <div class="col-md-7">
+                <div class="route-flow">
+                    <div class="route-step">
+                        <span class="route-icon"><i class="fas fa-user-tie"></i></span>
+                        <div>
+                            <small>Head of department</small>
+                            <strong id="routeHeadName">-</strong>
+                        </div>
+                    </div>
+                    <div class="route-step">
+                        <span class="route-icon route-icon-admin"><i class="fas fa-user-shield"></i></span>
+                        <div>
+                            <small>Admin (Main Director)</small>
+                            <strong>@(Model.AdminNames.Any() ? string.Join(", ", Model.AdminNames) : "Administrator")</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="routeNoHead" class="alert alert-warning mt-3 mb-0 d-none">
+            <i class="fas fa-exclamation-triangle me-1"></i>
+            This department has no head assigned yet, so only the Admin will receive your application.
+        </div>
+    }
+</div>
+
+<style>
+    .route-box { background: #f8fafc; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; padding: 1rem 1.15rem; }
+    .route-title { font-size: 13px; font-weight: 800; color: var(--primary); text-transform: uppercase; letter-spacing: .5px; margin-bottom: .85rem; }
+    .route-title i { color: var(--accent); margin-right: 6px; }
+    .route-label { font-size: 11.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
+    .route-flow { display: flex; flex-direction: column; gap: .6rem; }
+    .route-step { display: flex; align-items: center; gap: .75rem; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: .55rem .8rem; }
+    .route-step small { display: block; font-size: 10.5px; color: var(--text-faint); text-transform: uppercase; font-weight: 700; letter-spacing: .4px; }
+    .route-step strong { font-size: 13.5px; color: var(--text-main); }
+    .route-icon { width: 34px; height: 34px; border-radius: 9px; background: #e8edf9; color: var(--primary); display: grid; place-items: center; flex-shrink: 0; }
+    .route-icon-admin { background: #fce7f3; color: var(--accent); }
+</style>
+
+<script>
+    (function () {
+        var sel = document.getElementById('targetDepartment');
+        if (!sel) return;
+        var headEl = document.getElementById('routeHeadName');
+        var warn = document.getElementById('routeNoHead');
+
+        function refresh() {
+            var opt = sel.options[sel.selectedIndex];
+            var head = opt ? (opt.getAttribute('data-head') || '') : '';
+            var chosen = !!(opt && opt.value);
+            headEl.textContent = !chosen ? '-' : (head || 'No head assigned yet');
+            warn.classList.toggle('d-none', !chosen || !!head);
+        }
+
+        sel.addEventListener('change', refresh);
+        refresh();
+    })();
+</script>

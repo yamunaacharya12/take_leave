@@ -1,4 +1,4 @@
-﻿@model List<Take_Leave.Models.LeaveRequest>
+@model List<Take_Leave.Models.LeaveRequest>
 @{
     ViewData["Title"] = "Leave History - Staff";
     int approved = Model?.Count(l => l.Status.ToString() == "Approved") ?? 0;
@@ -40,11 +40,15 @@
                             <th>Reason</th>
                             <th>Applied On</th>
                             <th>Status</th>
+                            <th>Sent To</th>
+                            <th>Remarks</th>
+                            <th>Doc</th>
                         </tr>
                     </thead>
                     <tbody>
                         @{
                             int i = 1;
+                            var deptNames = ViewBag.DepartmentNames as Dictionary<string, string>;
                         }
                         @foreach (var r in Model)
                         {
@@ -64,6 +68,19 @@
                                 <td>@r.Reason</td>
                                 <td>@r.RequestDate.ToString("MMM d, yyyy")</td>
                                 <td><span class="status-badge @css">@r.Status</span></td>
+                                <td>@((deptNames != null && deptNames.TryGetValue(r.DepartmentId ?? "", out var dn) ? dn + " Head" : "Department Head") + " + Admin")</td>
+                                <td style="max-width:260px; word-break:break-word;">
+                                    @if (!string.IsNullOrWhiteSpace(r.DepartmentHeadComments)) { <div><strong>Head:</strong> @r.DepartmentHeadComments</div> }
+                                    @if (!string.IsNullOrWhiteSpace(r.AdminComments)) { <div><strong>Admin:</strong> @r.AdminComments</div> }
+                                    @if (string.IsNullOrWhiteSpace(r.DepartmentHeadComments) && string.IsNullOrWhiteSpace(r.AdminComments)) { <span class="text-muted">-</span> }
+                                </td>
+                                <td>
+                                    @if (!string.IsNullOrEmpty(r.DocumentUrl))
+                                    {
+                                        <a asp-controller="LeaveDocument" asp-action="Download" asp-route-id="@r.Id" target="_blank" title="Open my document"><i class="fas fa-paperclip"></i></a>
+                                    }
+                                    else { <span class="text-muted">-</span> }
+                                </td>
                             </tr>
                             i++;
                         }

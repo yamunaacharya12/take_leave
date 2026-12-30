@@ -22,15 +22,22 @@ namespace Take_Leave.Services
         {
             try
             {
-                // Fallback logging check if EmailSettings block or SenderEmail is unconfigured
+                // Channel switch (appsettings: "Notifications": { "EmailEnabled": false })
+                if (!_configuration.GetValue("Notifications:EmailEnabled", true))
+                {
+                    return false;
+                }
+
+                // Not configured: the text is written to the log so you can still see it in development,
+                // but the result is FALSE - nothing was delivered, and the notification log must not say it was.
                 if (string.IsNullOrEmpty(_configuration["EmailSettings:SenderEmail"]))
                 {
-                    _logger.LogInformation("--- DEVELOPMENT MODE: EMAIL LOGGED TO CONSOLE ---");
+                    _logger.LogWarning("--- EMAIL NOT SENT: EmailSettings:SenderEmail is not configured. Text shown below. ---");
                     _logger.LogInformation($"To: {to}");
                     _logger.LogInformation($"Subject: {subject}");
                     _logger.LogInformation($"Body: {body}");
                     _logger.LogInformation("-------------------------------------------------");
-                    return true;
+                    return false;
                 }
 
                 // Parse configurations safely, defaulting to standard secure Gmail port 587
@@ -43,7 +50,8 @@ namespace Take_Leave.Services
                 using var client = new SmtpClient(smtpServer, port)
                 {
                     Credentials = new NetworkCredential(username, password),
-                    EnableSsl = true
+                    EnableSsl = true,
+                    Timeout = 15000   // 15 s instead of the 100 s default, so a dead mail server cannot freeze a request
                 };
 
                 var mailMessage = new MailMessage

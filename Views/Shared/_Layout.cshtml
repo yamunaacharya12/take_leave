@@ -917,6 +917,7 @@
                 }
             }
     </style>
+    <link rel="stylesheet" href="~/css/notifications.css" asp-append-version="true" />
 </head>
 
 <body>
@@ -946,6 +947,10 @@
                     <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Departments" ? "active" : "")"
                        asp-controller="Admin" asp-action="Departments">
                         <span class="nav-icon"><i class="fas fa-building"></i></span> Departments
+                    </a>
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Notice" ? "active" : "")"
+                       asp-controller="Notice" asp-action="Index">
+                        <span class="nav-icon"><i class="fas fa-bullhorn"></i></span> Notice Board
                     </a>
                     <hr class="sidebar-divider" />
                     <span class="menu-label">System</span>
@@ -979,6 +984,10 @@
                        asp-controller="DepartmentHead" asp-action="StaffList">
                         <span class="nav-icon"><i class="fas fa-user-friends"></i></span> My Staff
                     </a>
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Notice" ? "active" : "")"
+                       asp-controller="Notice" asp-action="Index">
+                        <span class="nav-icon"><i class="fas fa-bullhorn"></i></span> Notice Board
+                    </a>
                     <hr class="sidebar-divider" />
                     <span class="menu-label">Account</span>
                     <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Account" && ViewContext.RouteData.Values["action"]?.ToString() == "Profile" ? "active" : "")"
@@ -986,7 +995,7 @@
                         <span class="nav-icon"><i class="fas fa-user"></i></span> My Profile
                     </a>
                 }
-                else if (User.IsInRole("Staff") || User.IsInRole("Student"))
+                else if (User.IsInRole("Staff"))
                 {
                     <span class="menu-label">Main</span>
                     <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Dashboard" ? "active" : "")"
@@ -1005,11 +1014,41 @@
                        asp-controller="Staff" asp-action="LeaveBalance">
                         <span class="nav-icon"><i class="fas fa-balance-scale"></i></span> Leave Balance
                     </a>
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Notice" ? "active" : "")"
+                       asp-controller="Notice" asp-action="Index">
+                        <span class="nav-icon"><i class="fas fa-bullhorn"></i></span> Notice Board
+                    </a>
                     <hr class="sidebar-divider" />
                     <span class="menu-label">Account</span>
                     <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Profile" ? "active" : "")"
                        asp-controller="Staff" asp-action="Profile">
                         <span class="nav-icon"><i class="fas fa-user"></i></span> My Profile
+                    </a>
+                }
+                else if (User.IsInRole("Student"))
+                {
+                    <span class="menu-label">Main</span>
+                    <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Dashboard" ? "active" : "")"
+                       asp-controller="Student" asp-action="Dashboard">
+                        <span class="nav-icon"><i class="fas fa-tachometer-alt"></i></span> Dashboard
+                    </a>
+                    <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "ApplyLeave" ? "active" : "")"
+                       asp-controller="Student" asp-action="ApplyLeave">
+                        <span class="nav-icon"><i class="fas fa-plus-circle"></i></span> Apply Leave
+                    </a>
+                    <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "LeaveHistory" ? "active" : "")"
+                       asp-controller="Student" asp-action="LeaveHistory">
+                        <span class="nav-icon"><i class="fas fa-history"></i></span> My Leaves
+                    </a>
+                    <a class="nav-link @(ViewContext.RouteData.Values["controller"]?.ToString() == "Notice" ? "active" : "")"
+                       asp-controller="Notice" asp-action="Index">
+                        <span class="nav-icon"><i class="fas fa-bullhorn"></i></span> Notice Board
+                    </a>
+                    <hr class="sidebar-divider" />
+                    <span class="menu-label">Account</span>
+                    <a class="nav-link @(ViewContext.RouteData.Values["action"]?.ToString() == "Profile" ? "active" : "")"
+                       asp-controller="Student" asp-action="Profile">
+                        <span class="nav-icon"><i class="fas fa-user-graduate"></i></span> My Profile
                     </a>
                 }
             </div>
@@ -1040,7 +1079,42 @@
         <span class="college-title">Texas College of Management and IT (TCMIT)</span>
 
         <!-- Profile dropdown (no logout here anymore — moved to sidebar) -->
-        <div class="navbar-right">
+        <div class="navbar-right d-flex align-items-center gap-3">
+            @if (User.Identity.IsAuthenticated)
+            {
+                <div class="lp-bell" id="lpNotify"
+                     data-user="@User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value"
+                     data-poll-url="@Url.Action("Poll", "Notifications")"
+                     data-mark-all-url="@Url.Action("MarkAllRead", "Notifications")"
+                     data-sound="@Url.Content("~/sounds/notification.wav")">
+                    <button type="button" class="lp-bell-btn" id="lpBellBtn" aria-label="Notifications" aria-expanded="false">
+                        <i class="fas fa-bell"></i>
+                        <span class="lp-badge d-none" id="lpBadge">0</span>
+                    </button>
+
+                    <div class="lp-panel" id="lpPanel" role="dialog" aria-label="Notifications">
+                        <div class="lp-head">
+                            <h6><i class="fas fa-bell me-1"></i> Notifications</h6>
+                            <div class="lp-head-actions">
+                                <button type="button" class="lp-link-btn" id="lpMarkAll">Mark all read</button>
+                                <button type="button" class="lp-icon-btn" id="lpMute"><i class="fas fa-volume-up" id="lpMuteIcon"></i></button>
+                            </div>
+                        </div>
+                        <div class="lp-sound-hint d-none" id="lpSoundHint">
+                            <i class="fas fa-volume-up me-1"></i> Click anywhere on the page once to enable the alert sound.
+                        </div>
+                        <div class="lp-list" id="lpList"></div>
+                        <div class="lp-empty d-none" id="lpEmpty"><i class="fas fa-bell-slash d-block mb-2" style="font-size:24px;"></i>No notifications yet</div>
+                        <div class="lp-foot">
+                            <a asp-controller="Notifications" asp-action="Index">View all</a>
+                            <span>
+                                <button type="button" class="lp-link-btn d-none" id="lpDesktop">Enable desktop alerts</button>
+                                <button type="button" class="lp-link-btn" id="lpTest">Test sound</button>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            }
             <div class="dropdown">
                 <a href="#" class="d-flex align-items-center text-decoration-none dropdown-toggle no-caret"
                    id="accountMenuDropdown" data-bs-toggle="dropdown" aria-expanded="false">
@@ -1058,7 +1132,8 @@
                                 <span class="user-display-name">@User.Identity.Name</span>
                                 <span class="user-system-role">
                                     @(User.IsInRole("Admin") ? "System Admin" :
-                                      User.IsInRole("DepartmentHead") ? "Department Head" : "Staff Member")
+                                      User.IsInRole("DepartmentHead") ? "Department Head" :
+                                      User.IsInRole("Student") ? "Student" : "Staff Member")
                                 </span>
                             </div>
                         </li>
@@ -1097,7 +1172,17 @@
                                     </div>
                                 </a>
                             }
-                            else if (User.IsInRole("Staff") || User.IsInRole("Student"))
+                            else if (User.IsInRole("Student"))
+                            {
+                                <a class="dropdown-item py-3" asp-controller="Student" asp-action="Profile">
+                                    <i class="fas fa-user-graduate link-icon"></i>
+                                    <div>
+                                        <span class="link-title">Student Profile</span>
+                                        <span class="link-subtitle">LCID and personal details</span>
+                                    </div>
+                                </a>
+                            }
+                            else if (User.IsInRole("Staff"))
                             {
                                 <a class="dropdown-item py-3" asp-controller="Staff" asp-action="Profile">
                                     <i class="fas fa-id-card link-icon"></i>
@@ -1192,6 +1277,12 @@
                 }
             })();
     </script>
+
+    @if (User.Identity.IsAuthenticated)
+    {
+        <form id="lpAntiForgery" class="d-none">@Html.AntiForgeryToken()</form>
+        <script src="~/js/notifications.js" asp-append-version="true"></script>
+    }
 
     @await RenderSectionAsync("Scripts", required: false)
 

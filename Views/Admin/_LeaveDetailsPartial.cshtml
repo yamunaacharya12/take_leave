@@ -109,7 +109,7 @@
                                     <tr>
                                         <th class="text-secondary fw-semibold ps-0">Verification Link:</th>
                                         <td>
-                                            <a href="@Model.DocumentUrl" target="_blank" class="btn btn-xs btn-outline-secondary bg-white text-dark shadow-sm px-2 py-1 rounded-2" style="font-size: 0.75rem;">
+                                            <a href="@Url.Action("Download", "LeaveDocument", new { id = Model.Id })" target="_blank" class="btn btn-xs btn-outline-secondary bg-white text-dark shadow-sm px-2 py-1 rounded-2" style="font-size: 0.75rem;">
                                                 <i class="fas fa-download text-accent me-1"></i> Open Attachment
                                             </a>
                                         </td>

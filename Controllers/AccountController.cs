@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Take_Leave.Data;
@@ -15,19 +16,22 @@ namespace Take_Leave.Controllers
         private readonly RoleManager<IdentityRole> _roleManager;
         private readonly ApplicationDbContext _context;
         private readonly IEmailService _emailService;
+        private readonly IInAppNotificationService _inApp;
 
         public AccountController(
             UserManager<ApplicationUser> userManager,
             SignInManager<ApplicationUser> signInManager,
             RoleManager<IdentityRole> roleManager,
             ApplicationDbContext context,
-            IEmailService emailService)
+            IEmailService emailService,
+            IInAppNotificationService inApp)
         {
             _userManager = userManager;
             _signInManager = signInManager;
             _roleManager = roleManager;
             _context = context;
             _emailService = emailService;
+            _inApp = inApp;
         }
 
         [HttpGet]
@@ -84,6 +88,10 @@ namespace Take_Leave.Controllers
                     {
                         return RedirectToLocal(returnUrl) ?? RedirectToAction("Dashboard", "Staff");
                     }
+                    else if (await _userManager.IsInRoleAsync(user, "Student"))
+                    {
+                        return RedirectToLocal(returnUrl) ?? RedirectToAction("Dashboard", "Student");
+                    }
                 }
 
                 if (result.IsLockedOut)
@@ -116,6 +124,15 @@ namespace Take_Leave.Controllers
         {
             if (ModelState.IsValid)
             {
+                bool applicantIsStudent = model.ApplicantRole == "Student";
+
+                if (applicantIsStudent && string.IsNullOrWhiteSpace(model.EmployeeId))
+                {
+                    ModelState.AddModelError("EmployeeId", "LCID is required for students");
+                    ViewBag.Departments = _context.Departments.Where(d => d.IsActive).ToList();
+                    return View(model);
+                }
+
                 if (!string.IsNullOrWhiteSpace(model.EmployeeId))
                 {
                     var existingUser = await _userManager.Users
@@ -123,7 +140,7 @@ namespace Take_Leave.Controllers
 
                     if (existingUser != null)
                     {
-                        ModelState.AddModelError("EmployeeId", "Employee ID already exists");
+                        ModelState.AddModelError("EmployeeId", applicantIsStudent ? "This LCID is already registered" : "Employee ID already exists");
                         ViewBag.Departments = _context.Departments.Where(d => d.IsActive).ToList();
                         return View(model);
                     }
@@ -155,9 +172,10 @@ namespace Take_Leave.Controllers
                     IsActive = true,
                     EmailConfirmed = true,
                     RegistrationDate = DateTime.UtcNow,
-                    AnnualLeaveBalance = 20,
-                    SickLeaveBalance = 12,
-                    EmergencyLeaveBalance = 5
+                    // Students have no yearly entitlement
+                    AnnualLeaveBalance = isStudent ? 0 : 20,
+                    SickLeaveBalance = isStudent ? 0 : 12,
+                    EmergencyLeaveBalance = isStudent ? 0 : 5
                 };
 
                 var result = await _userManager.CreateAsync(user, model.Password);
@@ -179,13 +197,34 @@ namespace Take_Leave.Controllers
                             $"New {roleName} Registration Pending Approval",
                             $@"<h3>New {roleName} Registration</h3>
                             <p><strong>Name:</strong> {user.FullName}</p>
-                            <p><strong>{(isStudent ? "Roll Number" : "Employee ID")}:</strong> {user.EmployeeId}</p>
+                            <p><strong>{(isStudent ? "LCID" : "Employee ID")}:</strong> {user.EmployeeId}</p>
                             <p><strong>{(isStudent ? "Program" : "Department")}:</strong> {department?.Name}</p>
                             <p><strong>Email:</strong> {user.Email}</p>
                             <p>Please login to the admin dashboard to approve or reject this registration.</p>");
                     }
 
-                    TempData["Success"] = "Registration successful! Please wait for admin approval.";
+                    // In-app alert (bell + sound) for the Admin and for the head of the department
+                    // the person registered into - they are the ones who approve registrations.
+                    string who = isStudent ? $"Student {user.FullName} (LCID {user.EmployeeId})" : $"Staff member {user.FullName}";
+                    string where = department?.Name ?? "a department";
+
+                    await _inApp.NotifyAdminsAsync(
+                        $"New {roleName.ToLower()} registration",
+                        $"{who} registered for {where} and is waiting for approval.",
+                        "Registration",
+                        "/Admin/Dashboard");
+
+                    if (!string.IsNullOrEmpty(department?.HeadUserId))
+                    {
+                        await _inApp.NotifyUserAsync(
+                            department.HeadUserId,
+                            $"New {roleName.ToLower()} registration",
+                            $"{who} registered for {where} and is waiting for approval.",
+                            "Registration",
+                            "/DepartmentHead/Dashboard");
+                    }
+
+                    TempData["Success"] = "Registration successful! Please wait for approval.";
                     return RedirectToAction("RegistrationPending");
                 }
 
@@ -289,10 +328,15 @@ namespace Take_Leave.Controllers
             return View();
         }
 
+        [Authorize]
         [HttpGet]
         public async Task<IActionResult> Profile()
         {
-            var user = await _userManager.GetUserAsync(User);
+            // Include(Department): GetUserAsync does not load it, so the profile showed "—".
+            var userId = _userManager.GetUserId(User);
+            var user = await _context.Users
+                .Include(u => u.Department)
+                .FirstOrDefaultAsync(u => u.Id == userId);
             if (user == null)
             {
                 return NotFound();
@@ -300,6 +344,10 @@ namespace Take_Leave.Controllers
             return View(user);
         }
 
+        // SECURITY FIX: this action used to copy model.UserRole onto the signed-in user, so ANY
+        // logged-in person (even a student) could post UserRole=Admin and make themselves an admin.
+        // Roles are now changed only by an administrator (e.g. "Assign Head"), never from a profile form.
+        [Authorize]
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> UpdateProfile(ApplicationUser model)
@@ -310,53 +358,13 @@ namespace Take_Leave.Controllers
                 return NotFound();
             }
 
+            // Only copy the fields a user may edit about themselves.
             user.FullName = model.FullName;
             user.Designation = model.Designation;
-
-            if (model.UserRole != user.UserRole)
-            {
-                // NEW: if this user is currently listed as Head of any department(s)
-                // and is being changed to a different role, clear that headship.
-                // Otherwise Admin/Departments keeps showing them as "Head" forever,
-                // since Department.HeadUserId is a separate field that UserRole
-                // changes never touched before this fix.
-                if (user.UserRole == UserRole.DepartmentHead && model.UserRole != UserRole.DepartmentHead)
-                {
-                    var ledDepartments = await _context.Departments
-                        .Where(d => d.HeadUserId == user.Id)
-                        .ToListAsync();
-
-                    foreach (var dept in ledDepartments)
-                    {
-                        dept.HeadUserId = null;
-                    }
-
-                    if (ledDepartments.Any())
-                    {
-                        await _context.SaveChangesAsync();
-                    }
-                }
-
-                var currentRoles = await _userManager.GetRolesAsync(user);
-                if (currentRoles.Any())
-                {
-                    await _userManager.RemoveFromRolesAsync(user, currentRoles);
-                }
-
-                var newRoleName = model.UserRole.ToString();
-                if (!await _roleManager.RoleExistsAsync(newRoleName))
-                {
-                    await _roleManager.CreateAsync(new IdentityRole(newRoleName));
-                }
-
-                await _userManager.AddToRoleAsync(user, newRoleName);
-                user.UserRole = model.UserRole;
-            }
 
             var result = await _userManager.UpdateAsync(user);
             if (result.Succeeded)
             {
-                await _signInManager.RefreshSignInAsync(user);
                 TempData["Success"] = "Profile updated successfully!";
             }
             else
@@ -364,9 +372,10 @@ namespace Take_Leave.Controllers
                 TempData["Error"] = "Failed to update profile.";
             }
 
-            return RedirectToAction("Profile");
+            return ProfileRedirect(user);
         }
 
+        [Authorize]
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ChangePassword(ChangePasswordViewModel model)
@@ -374,7 +383,7 @@ namespace Take_Leave.Controllers
             if (!ModelState.IsValid)
             {
                 TempData["Error"] = "Please correct the errors and try again.";
-                return RedirectToAction("Profile");
+                return ProfileRedirect(await _userManager.GetUserAsync(User));
             }
 
             var user = await _userManager.GetUserAsync(User);
@@ -394,7 +403,18 @@ namespace Take_Leave.Controllers
                 TempData["Error"] = string.Join(" ", result.Errors.Select(e => e.Description));
             }
 
-            return RedirectToAction("Profile");
+            return ProfileRedirect(user);
+        }
+
+        // Students and staff have their own profile pages; everyone else uses Account/Profile.
+        private IActionResult ProfileRedirect(ApplicationUser? user)
+        {
+            return user?.UserRole switch
+            {
+                UserRole.Student => RedirectToAction("Profile", "Student"),
+                UserRole.Staff => RedirectToAction("Profile", "Staff"),
+                _ => RedirectToAction("Profile", "Account")
+            };
         }
 
         private IActionResult RedirectToLocal(string returnUrl)

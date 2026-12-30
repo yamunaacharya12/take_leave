@@ -1,4 +1,4 @@
-﻿@model Take_Leave.Models.ViewModels.AdminDashboardViewModel
+@model Take_Leave.Models.ViewModels.AdminDashboardViewModel
 @{
     ViewData["Title"] = "Admin Dashboard";
 }
@@ -17,6 +17,16 @@
 @if (TempData["Error"] != null)
 {
     <div class="alert alert-danger">@TempData["Error"]</div>
+}
+@if (ViewBag.UsingDefaultPassword == true)
+{
+    <div class="alert alert-danger d-flex align-items-center gap-2">
+        <i class="fas fa-exclamation-triangle"></i>
+        <div>
+            <strong>Security warning:</strong> this admin account still uses the old default password, which anyone who has seen the code knows.
+            <a asp-controller="Account" asp-action="Profile" class="alert-link">Change it now</a> (My Profile &rarr; Change Password).
+        </div>
+    </div>
 }
 
 <div class="row g-3 mb-4">
@@ -84,7 +94,7 @@
                     <thead>
                         <tr>
                             <th>Name</th>
-                            <th>Employee ID</th>
+                            <th>Employee ID / LCID</th>
                             <th>Department</th>
                             <th>Registered</th>
                             <th>Action</th>

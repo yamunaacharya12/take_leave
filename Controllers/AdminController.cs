@@ -18,19 +18,25 @@ namespace Take_Leave.Controllers
         private readonly ApplicationDbContext _context;
         private readonly IEmailService _emailService;
         private readonly IActivityLogService _activityLog;
+        private readonly INotificationService _notificationService;
+        private readonly ILeaveHistoryService _history;
 
         public AdminController(
             UserManager<ApplicationUser> userManager,
             RoleManager<IdentityRole> roleManager,               // NEW
             ApplicationDbContext context,
             IEmailService emailService,
-            IActivityLogService activityLog)
+            IActivityLogService activityLog,
+            INotificationService notificationService,
+            ILeaveHistoryService history)
         {
             _userManager = userManager;
             _roleManager = roleManager;                          // NEW
             _context = context;
             _emailService = emailService;
             _activityLog = activityLog;
+            _notificationService = notificationService;
+            _history = history;
         }
 
         // GET: Admin/Dashboard
@@ -76,6 +82,10 @@ namespace Take_Leave.Controllers
                     TotalLeavesThisMonth = await _context.LeaveRequests.CountAsync(l => l.RequestDate.Month == DateTime.Now.Month && l.RequestDate.Year == DateTime.Now.Year),
                     ApprovedLeavesThisMonth = await _context.LeaveRequests.CountAsync(l => l.Status == LeaveStatus.Approved && l.RequestDate.Month == DateTime.Now.Month && l.RequestDate.Year == DateTime.Now.Year)
                 };
+
+                var currentAdmin = await _userManager.GetUserAsync(User);
+                ViewBag.UsingDefaultPassword = currentAdmin != null
+                    && await _userManager.CheckPasswordAsync(currentAdmin, "Admin@1991");
 
                 return View(viewModel);
             }
@@ -386,6 +396,7 @@ namespace Take_Leave.Controllers
 
         // POST: Admin/DeactivateStaff
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeactivateStaff(string userId)
         {
             var user = await _userManager.FindByIdAsync(userId);
@@ -409,6 +420,7 @@ namespace Take_Leave.Controllers
 
         // POST: Admin/ActivateStaff
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> ActivateStaff(string userId)
         {
             var user = await _userManager.FindByIdAsync(userId);
@@ -463,12 +475,33 @@ namespace Take_Leave.Controllers
             var leave = await _context.LeaveRequests.Include(l => l.User).FirstOrDefaultAsync(l => l.Id == leaveId);
             if (leave != null)
             {
+                // Approving twice would deduct the balance twice.
+                if (leave.Status == LeaveStatus.Approved || leave.Status == LeaveStatus.Rejected)
+                {
+                    TempData["Error"] = "This request has already been decided.";
+                    return RedirectToAction("Dashboard");
+                }
+
+                var previousStatus = leave.Status;
+                comments = comments?.Trim() ?? string.Empty;
+
                 leave.Status = LeaveStatus.Approved;
                 leave.AdminComments = comments;
                 leave.AdminApprovalDate = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
-                await UpdateLeaveBalance(leave.UserId, leave.LeaveType, leave.TotalDays);
-                await _emailService.SendEmailAsync(leave.User.Email, "Leave Request Approved", "...");
+
+                var approver = await _userManager.GetUserAsync(User);
+                await _history.RecordAsync(leave.Id, previousStatus, LeaveStatus.Approved,
+                    approver?.Id, approver?.FullName ?? "Admin", "Admin", comments);
+
+                // Students have no leave entitlement, so nothing is deducted for them.
+                if (leave.User.UserRole != UserRole.Student)
+                {
+                    await UpdateLeaveBalance(leave.UserId, leave.LeaveType, leave.TotalDays);
+                }
+
+                // E-mail + WhatsApp + the in-app bell (with sound) for the applicant.
+                await _notificationService.NotifyStatusChangeAsync(leave);
 
                 await _activityLog.LogAsync(
                     category: "Leave",
@@ -500,14 +533,32 @@ namespace Take_Leave.Controllers
 
             if (leave != null)
             {
+                if (leave.Status == LeaveStatus.Approved || leave.Status == LeaveStatus.Rejected)
+                {
+                    TempData["Error"] = "This request has already been decided.";
+                    return RedirectToAction("AllLeaveRequests");
+                }
+
+                // The applicant must be told WHY, so a rejection without a reason is not accepted.
+                comments = comments?.Trim() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(comments))
+                {
+                    TempData["Error"] = "Please write the reason for rejecting this request.";
+                    return RedirectToAction("Details", "LeaveReview", new { id = leaveId });
+                }
+
+                var previousStatus = leave.Status;
                 leave.Status = LeaveStatus.Rejected;
                 leave.AdminComments = comments;
                 leave.AdminApprovalDate = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
 
-                await _emailService.SendEmailAsync(leave.User.Email,
-                    "Leave Request Rejected",
-                    $"<h3>Leave Request Rejected</h3><p>Dear {leave.User.FullName},</p><p>We regret to inform you that your leave request has been rejected.</p><p><strong>Details:</strong></p><ul><li>Type: {leave.LeaveType}</li><li>From: {leave.StartDate:MMMM dd, yyyy}</li><li>To: {leave.EndDate:MMMM dd, yyyy}</li><li>Days: {leave.TotalDays}</li></ul>{(string.IsNullOrEmpty(comments) ? "" : $"<p><strong>Reason:</strong> {comments}</p>")}");
+                var rejecter = await _userManager.GetUserAsync(User);
+                await _history.RecordAsync(leave.Id, previousStatus, LeaveStatus.Rejected,
+                    rejecter?.Id, rejecter?.FullName ?? "Admin", "Admin", comments);
+
+                // E-mail + WhatsApp + the in-app bell (with sound) for the applicant.
+                await _notificationService.NotifyStatusChangeAsync(leave);
 
                 await _activityLog.LogAsync(
                     category: "Leave",
@@ -524,38 +575,75 @@ namespace Take_Leave.Controllers
         }
 
         // GET: Admin/AllLeaveRequests
-        public async Task<IActionResult> AllLeaveRequests(string status, string leaveType, DateTime? fromDate, DateTime? toDate)
+        public async Task<IActionResult> AllLeaveRequests(
+            string? status, string? leaveType, DateTime? fromDate, DateTime? toDate,
+            string? q, int? departmentId, string? applicantType)
         {
+            ViewBag.Departments = await _context.Departments.OrderBy(d => d.Name).ToListAsync();
+            ViewBag.F = new Dictionary<string, string?>
+            {
+                ["status"] = status,
+                ["leaveType"] = leaveType,
+                ["fromDate"] = fromDate?.ToString("yyyy-MM-dd"),
+                ["toDate"] = toDate?.ToString("yyyy-MM-dd"),
+                ["q"] = q,
+                ["departmentId"] = departmentId?.ToString(),
+                ["applicantType"] = applicantType
+            };
+
             try
             {
                 var query = _context.LeaveRequests
                     .Include(l => l.User)
+                        .ThenInclude(u => u!.Department)
                     .AsQueryable();
 
-                if (!string.IsNullOrEmpty(status))
+                if (!string.IsNullOrEmpty(status) && Enum.TryParse<LeaveStatus>(status, out var statusEnum))
                 {
-                    if (Enum.TryParse<LeaveStatus>(status, out var statusEnum))
-                    {
-                        query = query.Where(l => l.Status == statusEnum);
-                    }
+                    query = query.Where(l => l.Status == statusEnum);
                 }
 
-                if (!string.IsNullOrEmpty(leaveType))
+                if (!string.IsNullOrEmpty(leaveType) && Enum.TryParse<LeaveType>(leaveType, out var typeEnum))
                 {
-                    if (Enum.TryParse<LeaveType>(leaveType, out var typeEnum))
-                    {
-                        query = query.Where(l => l.LeaveType == typeEnum);
-                    }
+                    query = query.Where(l => l.LeaveType == typeEnum);
                 }
 
+                // Dates are compared as whole days: "to" includes the whole last day.
                 if (fromDate.HasValue)
                 {
-                    query = query.Where(l => l.RequestDate >= fromDate.Value);
+                    var from = fromDate.Value.Date;
+                    query = query.Where(l => l.RequestDate >= from);
                 }
 
                 if (toDate.HasValue)
                 {
-                    query = query.Where(l => l.RequestDate <= toDate.Value);
+                    var untilExclusive = toDate.Value.Date.AddDays(1);
+                    query = query.Where(l => l.RequestDate < untilExclusive);
+                }
+
+                // Student ID (LCID) / Employee ID / name / e-mail
+                if (!string.IsNullOrWhiteSpace(q))
+                {
+                    var term = q.Trim();
+                    query = query.Where(l => l.User != null &&
+                        (l.User.EmployeeId.Contains(term) ||
+                         l.User.FullName.Contains(term) ||
+                         (l.User.Email != null && l.User.Email.Contains(term))));
+                }
+
+                // Faculty / department of the applicant
+                if (departmentId.HasValue)
+                {
+                    query = query.Where(l => l.User != null && l.User.DepartmentId == departmentId.Value);
+                }
+
+                if (applicantType == "Student")
+                {
+                    query = query.Where(l => l.User != null && l.User.UserRole == UserRole.Student);
+                }
+                else if (applicantType == "Staff")
+                {
+                    query = query.Where(l => l.User != null && l.User.UserRole != UserRole.Student);
                 }
 
                 var leaves = await query
@@ -769,6 +857,7 @@ namespace Take_Leave.Controllers
 
         // POST: Admin/AssignDepartmentHead
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> AssignDepartmentHead(int departmentId, string userId)
         {
             try

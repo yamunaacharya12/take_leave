@@ -1,0 +1,104 @@
+@model Take_Leave.Models.ViewModels.LeaveRequestViewModel
+@{
+    ViewData["Title"] = "Apply for Leave - Student";
+    var routeInfo = ViewBag.RouteInfo as Take_Leave.Models.ViewModels.LeaveRouteInfo;
+}
+
+<div class="page-header">
+    <div>
+        <h1><i class="fas fa-plus-circle" style="color:var(--primary);"></i> Apply for Leave</h1>
+        <p>Choose the department, then tell us when and why</p>
+    </div>
+</div>
+
+@if (TempData["Error"] != null) { <div class="alert alert-danger">@TempData["Error"]</div> }
+<div asp-validation-summary="ModelOnly" class="text-danger"></div>
+
+<div class="section-card">
+    <div class="card-header"><h2><i class="fas fa-file-alt me-1"></i> Leave Application Form</h2></div>
+    <div class="card-body">
+        <form asp-controller="Student" asp-action="ApplyLeave" method="post" enctype="multipart/form-data">
+
+            @if (routeInfo != null)
+            {
+                <div class="mb-3"><partial name="_LeaveRouting" model="routeInfo" /></div>
+            }
+
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Leave Type</label>
+                    <select asp-for="LeaveType" class="form-select" required>
+                        <option value="">Select leave type</option>
+                        <option value="@((int)Take_Leave.Models.LeaveType.Sick)">Sick Leave</option>
+                        <option value="@((int)Take_Leave.Models.LeaveType.Emergency)">Emergency Leave</option>
+                        <option value="@((int)Take_Leave.Models.LeaveType.Study)">Study / Exam Leave</option>
+                    </select>
+                    <span asp-validation-for="LeaveType" class="text-danger small"></span>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Total Days</label>
+                    <input id="totalDaysInput" type="number" class="form-control" readonly />
+                    <div class="form-text">Calculated from the dates you pick.</div>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">From Date</label>
+                    <input asp-for="StartDate" id="startDate" type="date" class="form-control" required />
+                    <span asp-validation-for="StartDate" class="text-danger small"></span>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">To Date</label>
+                    <input asp-for="EndDate" id="endDate" type="date" class="form-control" required />
+                    <span asp-validation-for="EndDate" class="text-danger small"></span>
+                </div>
+                <div class="col-12">
+                    <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Reason / Description</label>
+                    <textarea asp-for="Reason" class="form-control" rows="4" placeholder="Describe the reason for leave..." required></textarea>
+                    <span asp-validation-for="Reason" class="text-danger small"></span>
+                </div>
+                <div class="col-12">
+                    <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Supporting Document (Optional)</label>
+                    <label for="document" style="display:block; border:1.5px dashed var(--border); border-radius:10px; padding:1.5rem; text-align:center; background:#f8fafc; cursor:pointer;">
+                        <i class="fas fa-cloud-upload-alt" style="font-size:22px; color:var(--text-faint);"></i>
+                        <div style="font-size:13px; color:var(--text-muted); margin-top:6px;" id="fileLabel">Click to upload (e.g. a medical certificate)</div>
+                        <div style="font-size:11px; color:var(--text-faint);">PDF, JPG, PNG up to 5MB</div>
+                    </label>
+                    <input type="file" id="document" name="document" class="d-none" accept=".pdf,.jpg,.jpeg,.png" />
+                </div>
+            </div>
+
+            <div class="d-flex gap-2 mt-4">
+                <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane me-1"></i> Submit Application</button>
+                <a asp-action="Dashboard" class="btn btn-outline-secondary">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            var start = document.getElementById('startDate');
+            var end = document.getElementById('endDate');
+            var total = document.getElementById('totalDaysInput');
+
+            function recalc() {
+                if (start.value && end.value) {
+                    var diff = Math.round((new Date(end.value) - new Date(start.value)) / 86400000) + 1;
+                    total.value = diff > 0 ? diff : '';
+                } else { total.value = ''; }
+            }
+            start.addEventListener('change', function () {
+                if (end.value && end.value < start.value) end.value = start.value;
+                end.min = start.value;
+                recalc();
+            });
+            end.addEventListener('change', recalc);
+            recalc();
+
+            document.getElementById('document').addEventListener('change', function (e) {
+                document.getElementById('fileLabel').textContent =
+                    e.target.files.length ? e.target.files[0].name : 'Click to upload (e.g. a medical certificate)';
+            });
+        })();
+    </script>
+}

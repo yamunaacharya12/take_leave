@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Take_Leave.Models;
 
@@ -12,6 +12,9 @@ namespace Take_Leave.Data
         }
 
         public DbSet<Department> Departments { get; set; }
+        public DbSet<Notice> Notices { get; set; }
+        public DbSet<Notification> Notifications { get; set; }
+        public DbSet<LeaveStatusHistory> LeaveStatusHistories { get; set; }
 
 
         public DbSet<LeaveRequest> LeaveRequests { get; set; }
@@ -79,6 +82,32 @@ namespace Take_Leave.Data
                 .IsRequired(false)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            // Notice <-> Department many-to-many (restored; the tables already exist
+            // in your database and in the EF model snapshot, so this needs no migration).
+            // An empty Departments collection means "All Departments".
+            builder.Entity<Notice>()
+                .HasMany(n => n.Departments)
+                .WithMany();
+
+            // In-app notifications (bell menu). Deleting a user removes their notifications.
+            builder.Entity<Notification>()
+                .HasOne(n => n.User)
+                .WithMany()
+                .HasForeignKey(n => n.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            builder.Entity<Notification>()
+                .HasIndex(n => new { n.UserId, n.IsRead });
+
+            // Audit trail of every status change of a leave request
+            builder.Entity<LeaveStatusHistory>()
+                .HasOne(h => h.LeaveRequest)
+                .WithMany()
+                .HasForeignKey(h => h.LeaveRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            builder.Entity<LeaveStatusHistory>()
+                .HasIndex(h => h.LeaveRequestId);
         }
     }
 }

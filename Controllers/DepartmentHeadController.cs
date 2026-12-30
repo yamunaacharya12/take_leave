@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,15 +15,18 @@ namespace Take_Leave.Controllers
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly ApplicationDbContext _context;
         private readonly INotificationService _notificationService;
+        private readonly ILeaveHistoryService _history;
 
         public DepartmentHeadController(
             UserManager<ApplicationUser> userManager,
             ApplicationDbContext context,
-            INotificationService notificationService)
+            INotificationService notificationService,
+            ILeaveHistoryService history)
         {
             _userManager = userManager;
             _context = context;
             _notificationService = notificationService;
+            _history = history;
         }
 
         public async Task<IActionResult> Dashboard()
@@ -65,6 +68,7 @@ namespace Take_Leave.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> ApproveUser(string userId)
         {
             var user = await _userManager.FindByIdAsync(userId);
@@ -89,6 +93,11 @@ namespace Take_Leave.Controllers
             var head = await _userManager.GetUserAsync(User);
             var department = await _context.Departments.FirstOrDefaultAsync(d => d.HeadUserId == head.Id);
 
+            if (department == null)
+            {
+                return View(new List<LeaveRequest>());
+            }
+
             var pendingLeaves = await _context.LeaveRequests
                 .Include(l => l.User)
                 .Where(l => l.DepartmentId == department.Id.ToString() && l.Status == LeaveStatus.Pending)
@@ -99,6 +108,7 @@ namespace Take_Leave.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> ApproveLeave(int leaveId, string comments)
         {
             var leave = await _context.LeaveRequests
@@ -110,27 +120,48 @@ namespace Take_Leave.Controllers
                 var head = await _userManager.GetUserAsync(User);
                 var department = await _context.Departments.FirstOrDefaultAsync(d => d.HeadUserId == head.Id);
 
-                if (leave.DepartmentId != department.Id.ToString())
+                if (department == null || leave.DepartmentId != department.Id.ToString())
                 {
                     TempData["Error"] = "You are not authorized to approve this leave.";
                     return RedirectToAction("PendingLeaves");
                 }
 
-                leave.Status = LeaveStatus.ApprovedByDepartmentHead;
+                if (leave.Status != LeaveStatus.Pending)
+                {
+                    TempData["Error"] = "This request has already been processed.";
+                    return RedirectToAction("PendingLeaves");
+                }
+
+                // A student's request is decided by the department head alone, so the head's
+                // approval is final. A staff request still goes on to the Admin for final approval.
+                bool isStudent = leave.User?.UserRole == UserRole.Student;
+                var previousStatus = leave.Status;
+                comments = comments?.Trim() ?? string.Empty;
+
+                leave.Status = isStudent ? LeaveStatus.Approved : LeaveStatus.ApprovedByDepartmentHead;
                 leave.DepartmentHeadComments = comments;
                 leave.DepartmentHeadApprovalDate = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
 
-                await _notificationService.NotifyStatusChangeAsync(leave);
-                await _notificationService.NotifyAdminAsync(leave);
+                await _history.RecordAsync(leave.Id, previousStatus, leave.Status,
+                    head.Id, head.FullName, "Department Head", comments);
 
-                TempData["Success"] = "Leave request approved!";
+                await _notificationService.NotifyStatusChangeAsync(leave);
+                if (!isStudent)
+                {
+                    await _notificationService.NotifyAdminAsync(leave);
+                }
+
+                TempData["Success"] = isStudent
+                    ? "Leave request approved. The student has been notified."
+                    : "Leave request approved and forwarded to the Admin for final approval.";
             }
 
             return RedirectToAction("PendingLeaves");
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> RejectLeave(int leaveId, string comments)
         {
             var leave = await _context.LeaveRequests
@@ -142,16 +173,36 @@ namespace Take_Leave.Controllers
                 var head = await _userManager.GetUserAsync(User);
                 var department = await _context.Departments.FirstOrDefaultAsync(d => d.HeadUserId == head.Id);
 
-                if (leave.DepartmentId != department.Id.ToString())
+                if (department == null || leave.DepartmentId != department.Id.ToString())
                 {
                     TempData["Error"] = "You are not authorized to reject this leave.";
                     return RedirectToAction("PendingLeaves");
                 }
 
-                leave.Status = LeaveStatus.RejectedByDepartmentHead;
+                if (leave.Status != LeaveStatus.Pending)
+                {
+                    TempData["Error"] = "This request has already been processed.";
+                    return RedirectToAction("PendingLeaves");
+                }
+
+                // The applicant must be told WHY, so a rejection without a reason is not accepted.
+                comments = comments?.Trim() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(comments))
+                {
+                    TempData["Error"] = "Please write the reason for rejecting this request.";
+                    return RedirectToAction("Details", "LeaveReview", new { id = leaveId });
+                }
+
+                var previousStatus = leave.Status;
+                leave.Status = leave.User?.UserRole == UserRole.Student
+                    ? LeaveStatus.Rejected
+                    : LeaveStatus.RejectedByDepartmentHead;
                 leave.DepartmentHeadComments = comments;
                 leave.DepartmentHeadApprovalDate = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
+
+                await _history.RecordAsync(leave.Id, previousStatus, leave.Status,
+                    head.Id, head.FullName, "Department Head", comments);
 
                 await _notificationService.NotifyStatusChangeAsync(leave);
 

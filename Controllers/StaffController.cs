@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -9,18 +9,21 @@ using Take_Leave.Services;
 
 namespace Take_Leave.Controllers
 {
-    [Authorize(Roles = "Staff,Student")]
+    [Authorize(Roles = "Staff")]
     public class StaffController : Controller
     {
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly ApplicationDbContext _context;
-        private readonly INotificationService _notificationService;
+        private readonly ILeaveApplicationService _applications;
 
-        public StaffController(UserManager<ApplicationUser> userManager, ApplicationDbContext context, INotificationService notificationService)
+        public StaffController(
+            UserManager<ApplicationUser> userManager,
+            ApplicationDbContext context,
+            ILeaveApplicationService applications)
         {
             _userManager = userManager;
             _context = context;
-            _notificationService = notificationService;
+            _applications = applications;
         }
 
         public async Task<IActionResult> Dashboard()
@@ -34,6 +37,7 @@ namespace Take_Leave.Controllers
             ViewBag.PendingRequests = leaveRequests.Count(l => l.Status == LeaveStatus.Pending);
             ViewBag.ApprovedRequests = leaveRequests.Count(l => l.Status == LeaveStatus.Approved);
             ViewBag.RejectedRequests = leaveRequests.Count(l => l.Status == LeaveStatus.Rejected);
+            ViewBag.DepartmentNames = await LeaveRoutingHelper.DepartmentNamesAsync(_context);
 
             return View(leaveRequests);
         }
@@ -41,75 +45,49 @@ namespace Take_Leave.Controllers
         [HttpGet]
         public async Task<IActionResult> ApplyLeave()
         {
+            var user = await _userManager.GetUserAsync(User);
+            if (user == null) return RedirectToAction("Login", "Account");
+
             // Needed so the view can bind asp-for="..." without a null-reference,
             // and so the leave-balance panel at the bottom of the form has data.
-            ViewBag.CurrentUser = await _userManager.GetUserAsync(User);
-            return View(new LeaveRequestViewModel());
+            ViewBag.CurrentUser = user;
+            ViewBag.RouteInfo = await LeaveRoutingHelper.BuildAsync(_context, user);
+            return View(new LeaveRequestViewModel { TargetDepartmentId = user.DepartmentId });
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ApplyLeave(LeaveRequestViewModel model, IFormFile? document)
         {
-            if (!ModelState.IsValid)
-            {
-                TempData["Error"] = "Please fill all required fields correctly.";
-                return View(model);
-            }
-
             var user = await _userManager.GetUserAsync(User);
             if (user == null) return RedirectToAction("Login", "Account");
 
-            if (!await CheckLeaveBalance(user, model.LeaveType, model.TotalDays))
+            if (!ModelState.IsValid)
             {
-                TempData["Error"] = $"Insufficient {model.LeaveType} leave balance!";
-                return View(model);
+                return await Redisplay(model, user, "Please fill all required fields correctly.");
             }
 
-            var leaveRequest = new LeaveRequest
+            // All checks and saving happen in one shared service (the API uses the same one).
+            var result = await _applications.ApplyAsync(user, model, document);
+            if (!result.Success)
             {
-                UserId = user.Id,
-                LeaveType = model.LeaveType,
-                StartDate = model.StartDate,
-                EndDate = model.EndDate,
-                TotalDays = model.TotalDays,
-                Reason = model.Reason,
-                Status = LeaveStatus.Pending,
-                RequestDate = DateTime.UtcNow,
-                // Needed so DepartmentHeadController/NotifyDepartmentHeadAsync can
-                // route this request to the correct head — matches the applicant's
-                // own department at the time of applying.
-                DepartmentId = user.DepartmentId?.ToString() ?? string.Empty
-            };
-
-            if (document != null && document.Length > 0)
-            {
-                var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads");
-                Directory.CreateDirectory(uploadsFolder);
-                var uniqueFileName = $"{user.EmployeeId}_{DateTime.Now.Ticks}_{document.FileName}";
-                using (var stream = new FileStream(Path.Combine(uploadsFolder, uniqueFileName), FileMode.Create))
-                    await document.CopyToAsync(stream);
-                leaveRequest.DocumentUrl = $"/uploads/{uniqueFileName}";
+                return await Redisplay(model, user, result.Error ?? "Your request could not be submitted.");
             }
 
-            _context.LeaveRequests.Add(leaveRequest);
-            await _context.SaveChangesAsync();
-
-            // Confirmation to the applicant themselves
-            await _notificationService.NotifyLeaveApplicationAsync(leaveRequest);
-
-            // Notify the Department Head of the applicant's own faculty
-            await _notificationService.NotifyDepartmentHeadAsync(leaveRequest);
-
-            // NEW: also notify the Main Director (Admin) at the same time —
-            // previously this only fired later, inside
-            // DepartmentHeadController.ApproveLeave, which meant Admin only
-            // heard about a request AFTER the head had already approved it.
-            // Now both get notified together, right at submission.
-            await _notificationService.NotifyAdminAsync(leaveRequest);
-
-            TempData["Success"] = "Leave application submitted successfully!";
+            if (!string.IsNullOrEmpty(result.Warning))
+            {
+                TempData["Warning"] = result.Warning;
+            }
+            TempData["Success"] = $"Leave application sent to the Head of {result.Target!.Name} and the Admin.";
             return RedirectToAction("Dashboard");
+        }
+
+        private async Task<IActionResult> Redisplay(LeaveRequestViewModel model, ApplicationUser user, string error)
+        {
+            TempData["Error"] = error;
+            ViewBag.CurrentUser = user;
+            ViewBag.RouteInfo = await LeaveRoutingHelper.BuildAsync(_context, user, model.TargetDepartmentId);
+            return View(model);
         }
 
         public async Task<IActionResult> LeaveHistory()
@@ -119,6 +97,7 @@ namespace Take_Leave.Controllers
                 .Where(l => l.UserId == user.Id)
                 .OrderByDescending(l => l.RequestDate)
                 .ToListAsync();
+            ViewBag.DepartmentNames = await LeaveRoutingHelper.DepartmentNamesAsync(_context);
             return View(requests);
         }
 
@@ -167,16 +146,5 @@ namespace Take_Leave.Controllers
             return Json(new { success = true, balance });
         }
 
-        private async Task<bool> CheckLeaveBalance(ApplicationUser user, LeaveType leaveType, int days)
-        {
-            int balance = leaveType switch
-            {
-                LeaveType.Annual => user.AnnualLeaveBalance,
-                LeaveType.Sick => user.SickLeaveBalance,
-                LeaveType.Emergency => user.EmergencyLeaveBalance,
-                _ => 0
-            };
-            return balance >= days;
-        }
     }
 }

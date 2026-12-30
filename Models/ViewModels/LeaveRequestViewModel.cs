@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace Take_Leave.Models.ViewModels
 {
@@ -23,6 +23,11 @@ namespace Take_Leave.Models.ViewModels
         [StringLength(500, MinimumLength = 5, ErrorMessage = "Reason must be between 5 and 500 characters")]
         [Display(Name = "Reason for Leave")]
         public string Reason { get; set; } = string.Empty;
+
+        // Which department's head receives this application. The Admin (Main Director)
+        // always receives it as well. When empty, the applicant's own department is used.
+        [Display(Name = "Apply To Department")]
+        public int? TargetDepartmentId { get; set; }
 
         // Calculate total days - this will work in the controller
         public int TotalDays => (EndDate - StartDate).Days + 1;

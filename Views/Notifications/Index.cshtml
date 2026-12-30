@@ -1,0 +1,48 @@
+@model List<Take_Leave.Models.Notification>
+@{
+    ViewData["Title"] = "Notifications";
+    int unread = Model.Count(n => !n.IsRead);
+}
+
+<div class="page-header">
+    <div>
+        <h1><i class="fas fa-bell" style="color:var(--accent);"></i> Notifications</h1>
+        <p>@(unread > 0 ? $"You have {unread} unread notification(s)" : "You're all caught up")</p>
+    </div>
+    @if (unread > 0)
+    {
+        <form asp-action="MarkAllRead" method="post">
+            <button type="submit" class="btn btn-outline-primary btn-sm"><i class="fas fa-check-double me-1"></i> Mark all as read</button>
+        </form>
+    }
+</div>
+
+<div class="section-card">
+    <div class="card-body p-0">
+        @if (Model.Any())
+        {
+            foreach (var n in Model)
+            {
+                string icon = n.Type switch
+                {
+                    "Leave" => "fa-calendar-check",
+                    "Notice" => "fa-bullhorn",
+                    "Registration" => "fa-user-plus",
+                    _ => "fa-bell"
+                };
+                <a asp-action="Open" asp-route-id="@n.Id" class="lp-item @(n.IsRead ? "" : "lp-unread")" style="padding:1rem 1.25rem;">
+                    <span class="lp-item-icon lp-type-@n.Type"><i class="fas @icon"></i></span>
+                    <span class="lp-item-body" style="flex:1;">
+                        <strong style="font-size:14px;">@n.Title</strong>
+                        <span style="font-size:13px; color:#475569; word-break:break-word;">@n.Message</span>
+                        <small>@n.CreatedDate.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</small>
+                    </span>
+                </a>
+            }
+        }
+        else
+        {
+            <div class="empty-state"><i class="fas fa-bell-slash"></i> No notifications yet.</div>
+        }
+    </div>
+</div>

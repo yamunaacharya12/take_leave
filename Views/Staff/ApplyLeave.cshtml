@@ -1,4 +1,4 @@
-﻿@model Take_Leave.Models.ViewModels.LeaveRequestViewModel
+@model Take_Leave.Models.ViewModels.LeaveRequestViewModel
 @{
     ViewData["Title"] = "Apply Leave - Staff";
     var currentUser = ViewBag.CurrentUser as Take_Leave.Models.ApplicationUser;
@@ -23,6 +23,12 @@
     </div>
     <div class="card-body">
         <form asp-controller="Staff" asp-action="ApplyLeave" method="post" enctype="multipart/form-data">
+            @{ var routeInfo = ViewBag.RouteInfo as Take_Leave.Models.ViewModels.LeaveRouteInfo; }
+            @if (routeInfo != null)
+            {
+                <div class="mb-3"><partial name="_LeaveRouting" model="routeInfo" /></div>
+            }
+
             <div class="row g-3">
                 <div class="col-md-6">
                     <label class="form-label" style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Leave Type</label>

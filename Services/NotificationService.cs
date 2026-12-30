@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Take_Leave.Data;
 using Take_Leave.Models;
 
@@ -10,24 +10,48 @@ namespace Take_Leave.Services
         private readonly IWhatsAppService _whatsAppService;
         private readonly ApplicationDbContext _context;
         private readonly ILogger<NotificationService> _logger;
+        private readonly IInAppNotificationService _inApp;
+        private readonly string _baseUrl;
+        private readonly bool _whatsAppEnabled;
 
         public NotificationService(
             IEmailService emailService,
             IWhatsAppService whatsAppService,
             ApplicationDbContext context,
-            ILogger<NotificationService> logger)
+            ILogger<NotificationService> logger,
+            IInAppNotificationService inApp,
+            IConfiguration configuration)
         {
             _emailService = emailService;
             _whatsAppService = whatsAppService;
             _context = context;
             _logger = logger;
+            _inApp = inApp;
+            // Optional: add  "App": { "BaseUrl": "https://your-site.com" }  to appsettings.json
+            // so the links inside e-mails are real. Without it, no broken link is printed.
+            _baseUrl = (configuration["App:BaseUrl"] ?? string.Empty).TrimEnd('/');
+            // Channel switch (appsettings: "Notifications": { "WhatsAppEnabled": false })
+            _whatsAppEnabled = configuration.GetValue("Notifications:WhatsAppEnabled", true);
         }
+
+        private string EmailLink(string path, string text)
+            => string.IsNullOrEmpty(_baseUrl) ? "" : $"<a href='{_baseUrl}{path}'>{text}</a>";
+
+        private static string HistoryUrl(ApplicationUser user)
+            => user.UserRole == UserRole.Student ? "/Student/LeaveHistory" : "/Staff/LeaveHistory";
+
+        private static string PersonLabel(ApplicationUser? user)
+            => user?.UserRole == UserRole.Student ? "Student" : "Employee";
+
+        private static string IdLabel(ApplicationUser? user)
+            => user?.UserRole == UserRole.Student ? "LCID" : "ID";
 
         // Real implementation — replaces the old no-op stub. Fails silently
         // (just logs) if the number is missing or Twilio isn't configured,
         // so a WhatsApp failure never blocks the rest of the notification flow.
         public async Task SendWhatsAppAsync(string mobileNumber, string message)
         {
+            if (!_whatsAppEnabled) return;
             if (string.IsNullOrWhiteSpace(mobileNumber))
             {
                 _logger.LogWarning("WhatsApp message skipped — no phone number on file.");
@@ -45,6 +69,13 @@ namespace Take_Leave.Services
         {
             var user = await _context.Users.FindAsync(leaveRequest.UserId);
             if (user == null) return;
+
+            await _inApp.NotifyUserAsync(
+                user.Id,
+                "Leave application submitted",
+                $"Your {leaveRequest.LeaveType} leave ({leaveRequest.StartDate:MMM d} - {leaveRequest.EndDate:MMM d}, {leaveRequest.TotalDays} day(s)) was sent for approval.",
+                "Leave",
+                HistoryUrl(user));
 
             var subject = "Leave Application Submitted";
             var body = $@"
@@ -70,7 +101,11 @@ namespace Take_Leave.Services
         public async Task NotifyDepartmentHeadAsync(LeaveRequest leaveRequest)
         {
             var user = await _context.Users.FindAsync(leaveRequest.UserId);
-            var department = await _context.Departments.FindAsync(int.Parse(leaveRequest.DepartmentId));
+            Department? department = null;
+            if (int.TryParse(leaveRequest.DepartmentId, out var departmentId))
+            {
+                department = await _context.Departments.FindAsync(departmentId);
+            }
             var departmentHead = department?.HeadUserId != null
                 ? await _context.Users.FindAsync(department.HeadUserId)
                 : null;
@@ -81,11 +116,18 @@ namespace Take_Leave.Services
                 return;
             }
 
+            await _inApp.NotifyUserAsync(
+                departmentHead.Id,
+                $"New leave request - {user?.FullName}",
+                $"{PersonLabel(user)} {user?.FullName} applied for {leaveRequest.LeaveType} leave ({leaveRequest.StartDate:MMM d} - {leaveRequest.EndDate:MMM d}, {leaveRequest.TotalDays} day(s)). Please review it.",
+                "Leave",
+                $"/LeaveReview/Details/{leaveRequest.Id}");
+
             var subject = $"New Leave Application - {user?.FullName} ({department?.Name})";
             var body = $@"
                 <h2>New Leave Application Needs Your Review</h2>
                 <p>Dear Department Head,</p>
-                <p><strong>Employee:</strong> {user?.FullName} ({user?.EmployeeId})</p>
+                <p><strong>{PersonLabel(user)}:</strong> {user?.FullName} ({IdLabel(user)}: {user?.EmployeeId})</p>
                 <p><strong>Department:</strong> {department?.Name}</p>
                 <p><strong>Leave Details:</strong></p>
                 <ul>
@@ -96,7 +138,7 @@ namespace Take_Leave.Services
                     <li>Reason: {leaveRequest.Reason}</li>
                 </ul>
                 <p>Please review this application in the system.</p>
-                <a href='https://yourdomain.com/DepartmentHead/ReviewLeave/{leaveRequest.Id}'>Review Application</a>";
+                {EmailLink($"/LeaveReview/Details/{leaveRequest.Id}", "Review this application")}";
 
             await SendNotificationAsync(departmentHead, subject, body, leaveRequest.Id);
 
@@ -115,13 +157,36 @@ namespace Take_Leave.Services
             var user = await _context.Users.FindAsync(leaveRequest.UserId);
             var admins = await _context.Users.Where(u => u.UserRole == UserRole.Admin).ToListAsync();
 
-            var subject = $"Leave Application Awaiting Final Approval - {user?.FullName}";
+            string departmentName = leaveRequest.DepartmentId;
+            if (int.TryParse(leaveRequest.DepartmentId, out var deptId))
+            {
+                departmentName = (await _context.Departments.FindAsync(deptId))?.Name ?? leaveRequest.DepartmentId;
+            }
+
+            // This method is used twice: right when someone applies (status Pending) and
+            // again after the head approves a staff request. The wording must match.
+            bool afterHeadApproval = leaveRequest.Status == LeaveStatus.ApprovedByDepartmentHead;
+            string statusText = afterHeadApproval
+                ? "Approved by Department Head - awaiting your final approval"
+                : "New application - sent to the Department Head for review";
+
+            await _inApp.NotifyAdminsAsync(
+                afterHeadApproval
+                    ? $"Final approval needed - {user?.FullName}"
+                    : $"New leave application - {user?.FullName}",
+                $"{PersonLabel(user)} {user?.FullName} ({departmentName}): {leaveRequest.LeaveType} leave, {leaveRequest.StartDate:MMM d} - {leaveRequest.EndDate:MMM d} ({leaveRequest.TotalDays} day(s)). {statusText}.",
+                "Leave",
+                $"/LeaveReview/Details/{leaveRequest.Id}");
+
+            var subject = afterHeadApproval
+                ? $"Leave Application Awaiting Final Approval - {user?.FullName}"
+                : $"New Leave Application - {user?.FullName}";
             var body = $@"
-                <h2>Leave Application Pending Final Approval</h2>
+                <h2>{(afterHeadApproval ? "Leave Application Pending Final Approval" : "New Leave Application Submitted")}</h2>
                 <p>Dear Admin,</p>
-                <p><strong>Employee:</strong> {user?.FullName} ({user?.EmployeeId})</p>
-                <p><strong>Department:</strong> {leaveRequest.DepartmentId}</p>
-                <p><strong>Status:</strong> Approved by Department Head</p>
+                <p><strong>{PersonLabel(user)}:</strong> {user?.FullName} ({IdLabel(user)}: {user?.EmployeeId})</p>
+                <p><strong>Department:</strong> {departmentName}</p>
+                <p><strong>Status:</strong> {statusText}</p>
                 <p><strong>Leave Details:</strong></p>
                 <ul>
                     <li>Type: {leaveRequest.LeaveType}</li>
@@ -129,8 +194,8 @@ namespace Take_Leave.Services
                     <li>To: {leaveRequest.EndDate:MMMM dd, yyyy}</li>
                     <li>Days: {leaveRequest.TotalDays}</li>
                 </ul>
-                <p>Please review and take final action.</p>
-                <a href='https://yourdomain.com/Admin/ReviewLeave/{leaveRequest.Id}'>Review Application</a>";
+                <p>You can review this application in the system.</p>
+                {EmailLink($"/LeaveReview/Details/{leaveRequest.Id}", "Review this application")}";
 
             foreach (var admin in admins)
             {
@@ -155,6 +220,16 @@ namespace Take_Leave.Services
             var comments = leaveRequest.Status.ToString().Contains("Rejected")
                 ? leaveRequest.DepartmentHeadComments ?? leaveRequest.AdminComments
                 : null;
+
+            bool approved = leaveRequest.Status == LeaveStatus.Approved
+                         || leaveRequest.Status == LeaveStatus.ApprovedByDepartmentHead;
+            await _inApp.NotifyUserAsync(
+                user.Id,
+                approved ? "Your leave was approved" : leaveRequest.Status.ToString().Contains("Rejected") ? "Your leave was rejected" : "Leave status updated",
+                $"Your {leaveRequest.LeaveType} leave ({leaveRequest.StartDate:MMM d} - {leaveRequest.EndDate:MMM d}) was {statusMessage}." +
+                (string.IsNullOrEmpty(comments) ? "" : $" Comment: {comments}"),
+                "Leave",
+                HistoryUrl(user));
 
             var subject = $"Leave Application {leaveRequest.Status}";
             var body = $@"

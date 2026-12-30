@@ -31,7 +31,8 @@
         Study,
         Maternity,
         Paternity,
-        Marriage
+        Marriage,
+        Personal   // added last on purpose: existing rows keep their numbers
     }
 
     public enum LeaveStatus
@@ -43,4 +44,3 @@
         Rejected
     }
 }
-

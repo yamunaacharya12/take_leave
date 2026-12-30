@@ -31,6 +31,10 @@ namespace Take_Leave.Controllers
                 {
                     return RedirectToAction("Dashboard", "Staff");
                 }
+                if (User.IsInRole("Student"))
+                {
+                    return RedirectToAction("Dashboard", "Student");
+                }
             }
 
             return View();

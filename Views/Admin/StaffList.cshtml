@@ -1,4 +1,4 @@
-﻿@model List<Take_Leave.Models.ApplicationUser>
+@model List<Take_Leave.Models.ApplicationUser>
 @{
     ViewData["Title"] = "Staff Management - Admin";
     var designations = new List<string> { "Staff", "Faculty", "HOD", "Examination", "Library", "Accounts", "Reception", "Admin" };
@@ -36,7 +36,7 @@
                         <tr>
                             <th>#</th>
                             <th>Name</th>
-                            <th>Employee ID</th>
+                            <th>Employee ID / LCID</th>
                             <th>Department</th>
                             <th>Designation</th>
                             <th>Role</th>
@@ -162,20 +162,26 @@
             }
         });
 
+        // Posts with the anti-forgery token, then reloads the list.
         function postAction(url, id) {
-            var form = document.createElement('form');
-            form.method = 'POST';
-            form.action = url;
-            var token = document.querySelector('input[name="__RequestVerificationToken"]');
-            if (token) {
-                var clone = token.cloneNode(true);
-                form.appendChild(clone);
-            }
-            var input = document.createElement('input');
-            input.type = 'hidden'; input.name = 'userId'; input.value = id;
-            form.appendChild(input);
-            document.body.appendChild(form);
-            form.submit();
+            var tokenInput = document.querySelector('input[name="__RequestVerificationToken"]');
+            var body = new URLSearchParams();
+            body.append('userId', id);
+            fetch(url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'RequestVerificationToken': tokenInput ? tokenInput.value : ''
+                },
+                body: body.toString()
+            })
+                .then(function (res) { return res.json(); })
+                .then(function (data) {
+                    if (data.success) { location.reload(); }
+                    else { alert(data.message || 'The action failed.'); }
+                })
+                .catch(function () { alert('An error occurred. Please try again.'); });
         }
 
         document.querySelectorAll('.js-deactivate').forEach(function(btn) {

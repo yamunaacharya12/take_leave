@@ -22,13 +22,14 @@
                     <thead>
                         <tr>
                             <th>#</th>
-                            <th>Staff</th>
+                            <th>Applicant</th>
                             <th>Leave Type</th>
                             <th>From</th>
                             <th>To</th>
                             <th>Days</th>
                             <th>Applied On</th>
                             <th>Status</th>
+                            <th>Details</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -46,13 +47,17 @@
                             };
                             <tr>
                                 <td>@i</td>
-                                <td class="fw-semibold" style="color:var(--primary);">@r.User?.FullName</td>
+                                <td>
+                                    <div class="fw-semibold" style="color:var(--primary);">@r.User?.FullName</div>
+                                    <div style="font-size:11px; color:var(--text-faint);">@(r.User?.UserRole == Take_Leave.Models.UserRole.Student ? "Student LCID" : "ID"): @r.User?.EmployeeId</div>
+                                </td>
                                 <td>@r.LeaveType</td>
                                 <td>@r.StartDate.ToString("MMM d, yyyy")</td>
                                 <td>@r.EndDate.ToString("MMM d, yyyy")</td>
                                 <td>@r.TotalDays</td>
                                 <td>@r.RequestDate.ToString("MMM d, yyyy")</td>
                                 <td><span class="status-badge @css">@r.Status</span></td>
+                                <td><a asp-controller="LeaveReview" asp-action="Details" asp-route-id="@r.Id" class="btn btn-outline-primary btn-icon" title="Full details"><i class="fas fa-clipboard-check"></i></a></td>
                             </tr>
                             i++;
                         }
